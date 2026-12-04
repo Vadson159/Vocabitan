@@ -15,8 +15,8 @@
     <link rel="stylesheet" type="text/css" href="/css/settings.css">
     <link rel="stylesheet" type="text/css" href="/css/visibility-modifiers.css">
     <link rel="stylesheet" type="text/css" href="/css/display-pronunciation.css">
-    <script src="/js/api/vocabcurve-api.js"></script>
-    <script src="/js/api/vocabcurve-settings.js"></script>
+    <script src="/js/api/vocabcurve-api.js" defer></script>
+    <script src="/js/api/vocabcurve-settings.js" defer></script>
     <script src="/js/pages/settings/settings-main.js" type="module"></script>
 </head>
 <body hidden>
@@ -270,17 +270,50 @@
     <div class="settings-group">
         <div class="settings-item"><div class="settings-item-inner settings-item-inner-wrappable">
             <div class="settings-item-left">
-                <div class="settings-item-label">NLLB-200 Target Language</div>
+                <div class="settings-item-label">Translation Target Language</div>
                 <div class="settings-item-description">Language code for translation (e.g. rus_Cyrl, spa_Latn, eng_Latn)</div>
             </div>
             <div class="settings-item-right">
                 <input type="text" id="vocabcurve-tgt-lang" placeholder="rus_Cyrl" style="width: 150px; padding: 4px;">
             </div>
         </div></div>
+        <div class="settings-item"><div class="settings-item-inner settings-item-inner-wrappable">
+            <div class="settings-item-left">
+                <div class="settings-item-label">Groq API Key</div>
+                <div class="settings-item-description">
+                    Optional. With a key set, translation goes straight to the
+                    <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Groq API</a>
+                    and the local VocabCurve backend is not needed for it. Leave empty to translate
+                    through the backend instead (it uses its own key from <code>backend/.env</code>).
+                </div>
+            </div>
+            <div class="settings-item-right">
+                <input type="password" id="vocabcurve-groq-key" placeholder="gsk_..." autocomplete="off" spellcheck="false" style="width: 220px; padding: 4px;">
+            </div>
+        </div></div>
+        <div class="settings-item"><div class="settings-item-inner settings-item-inner-wrappable">
+            <div class="settings-item-left">
+                <div class="settings-item-label">Groq Model</div>
+                <div class="settings-item-description">Chat model used for translation. Leave empty for the default (<code>openai/gpt-oss-120b</code>).</div>
+            </div>
+            <div class="settings-item-right">
+                <input type="text" id="vocabcurve-groq-model" placeholder="openai/gpt-oss-120b" spellcheck="false" style="width: 220px; padding: 4px;">
+            </div>
+        </div></div>
+        <div class="settings-item"><div class="settings-item-inner settings-item-inner-wrappable">
+            <div class="settings-item-left">
+                <div class="settings-item-label">Test Translation</div>
+                <div class="settings-item-description">Sends one short phrase through the current translation setup.</div>
+            </div>
+            <div class="settings-item-right">
+                <button type="button" id="vocabcurve-groq-test">Test</button>
+                <span id="vocabcurve-groq-test-result" style="margin-left:8px; font-size:12px;"></span>
+            </div>
+        </div></div>
         <div class="settings-item"><div class="settings-item-inner">
             <div class="settings-item-left">
                 <div class="settings-item-label">Backend Connection Status</div>
-                <div class="settings-item-description">Model API online status.</div>
+                <div class="settings-item-description">Local backend online status (NLP, images, TTS).</div>
             </div>
             <div class="settings-item-right">
                 <span id="vocabcurve-status-indicator" style="display:inline-block; width:12px; height:12px; border-radius:50%; background-color:gray; box-shadow: 0 0 5px gray;"></span>

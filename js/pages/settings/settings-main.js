@@ -135,8 +135,8 @@ await Application.main(true, async (application) => {
     const ankiTemplatesController = new AnkiTemplatesController(application, settingsController, modalController, ankiController);
     preparePromises.push(ankiTemplatesController.prepare());
 
-    const ankiTemplateBuilder = new AnkiTemplateBuilder();
-    preparePromises.push(ankiTemplateBuilder.init());
+    const ankiTemplateBuilder = new AnkiTemplateBuilder(settingsController);
+    void ankiTemplateBuilder.init();
 
     const scanInputsController = new ScanInputsController(settingsController);
     preparePromises.push(scanInputsController.prepare());

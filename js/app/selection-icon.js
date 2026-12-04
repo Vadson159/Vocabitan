@@ -1,20 +1,25 @@
 /*
- * Injection script for Selection Icon (similar to Google Translate)
+ * Injection script for Selection Icon (similar to Google Translate).
+ * Optimized to avoid layout thrashing during mouse drag and viewport overflow.
  */
 (() => {
     let iconBtn = null;
+    let isVisible = false;
+    let hideTimer = null;
+    let mouseUpTimer = null;
 
     function createIcon() {
-        if (iconBtn) return;
-        
+        if (iconBtn || !document.body) return;
+
         iconBtn = document.createElement('div');
         iconBtn.id = 'vocabitan-selection-icon';
         iconBtn.title = 'Translate with Vocabitan (Selection)';
-        
-        // Match the Google Translate popup UI style:
+
         Object.assign(iconBtn.style, {
             position: 'absolute',
-            zIndex: '2147483647', // Max z-index to appear over everything
+            top: '0px',
+            left: '0px',
+            zIndex: '2147483647',
             display: 'none',
             width: '30px',
             height: '30px',
@@ -26,132 +31,169 @@
             alignItems: 'center',
             justifyContent: 'center',
             boxSizing: 'border-box',
-            transition: 'opacity 0.15s ease-in-out',
+            transition: 'opacity 0.15s ease-in-out, background-color 0.12s ease',
             opacity: '0',
             userSelect: 'none'
-        });
-        
-        const imgContainer = document.createElement('div');
-        Object.assign(imgContainer.style, {
-            width: '24px',
-            height: '24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
         });
 
         const img = document.createElement('img');
         img.src = chrome.runtime.getURL('images/icon32.png');
-        img.style.width = '100%';
-        img.style.height = '100%';
-        img.style.pointerEvents = 'none'; // Prevent dragging
-        
-        imgContainer.appendChild(img);
-        iconBtn.appendChild(imgContainer);
-        
+        img.width = 24;
+        img.height = 24;
+        img.decoding = 'async';
+        img.style.cssText = 'width:24px;height:24px;display:block;pointer-events:none;';
+
+        iconBtn.appendChild(img);
+
         iconBtn.addEventListener('mousedown', (e) => {
-            // Prevent text selection from clearing
             e.preventDefault();
         });
-        
+
         iconBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             hideIcon();
-            // Capture the raw selection text directly (like Google Translate does).
-            // window.getSelection().toString() properly includes CSS-generated
-            // whitespace between inline-block elements, unlike DOM textContent.
             const sel = window.getSelection();
             const selectionText = sel ? sel.toString().trim() : '';
-            // Broadcast to the tab so the frontend script picks it up
-            chrome.runtime.sendMessage({
-                action: 'broadcastTab',
-                params: {
-                    message: { action: 'frontendScanSelectedText', params: { selectionText } }
-                }
-            });
+            if (!selectionText) return;
+
+            try {
+                chrome.runtime.sendMessage({
+                    action: 'broadcastTab',
+                    params: {
+                        message: { action: 'frontendScanSelectedText', params: { selectionText } }
+                    }
+                }, () => { void chrome.runtime.lastError; });
+            } catch { /* extension context invalidated */ }
         });
-        
-        // Specific styles for hover effect
-        iconBtn.addEventListener('mouseover', () => {
-            iconBtn.style.backgroundColor = '#f1f1f1';
+
+        iconBtn.addEventListener('mouseenter', () => {
+            if (iconBtn) iconBtn.style.backgroundColor = '#f1f1f1';
         });
-        iconBtn.addEventListener('mouseout', () => {
-            iconBtn.style.backgroundColor = '#ffffff';
+        iconBtn.addEventListener('mouseleave', () => {
+            if (iconBtn) iconBtn.style.backgroundColor = '#ffffff';
         });
-        
+
         document.body.appendChild(iconBtn);
     }
 
     function showIcon(rect) {
         if (!iconBtn) createIcon();
-        
-        // Position slightly below and right of the selection's end
-        const top = window.scrollY + rect.bottom + 5;
-        const left = window.scrollX + rect.right - 15;
-        
-        iconBtn.style.top = top + 'px';
-        iconBtn.style.left = left + 'px';
+        if (!iconBtn) return;
+
+        if (hideTimer !== null) {
+            clearTimeout(hideTimer);
+            hideTimer = null;
+        }
+
+        const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+        const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+        const rawTop = window.scrollY + rect.bottom + 5;
+        const rawLeft = window.scrollX + rect.right - 15;
+        const clampedTop = Math.max(
+            window.scrollY + 4,
+            Math.min(rawTop, window.scrollY + viewportHeight - 34)
+        );
+        const clampedLeft = Math.max(
+            window.scrollX + 4,
+            Math.min(rawLeft, window.scrollX + viewportWidth - 34)
+        );
+
+        iconBtn.style.top = `${Math.round(clampedTop)}px`;
+        iconBtn.style.left = `${Math.round(clampedLeft)}px`;
         iconBtn.style.display = 'flex';
-        
-        // Trigger reflow
-        iconBtn.offsetHeight;
-        iconBtn.style.opacity = '1';
+        isVisible = true;
+
+        requestAnimationFrame(() => {
+            if (iconBtn && isVisible) {
+                iconBtn.style.opacity = '1';
+            }
+        });
     }
 
     function hideIcon() {
-        if (iconBtn) {
-            iconBtn.style.opacity = '0';
-            setTimeout(() => {
-                if (iconBtn && iconBtn.style.opacity === '0') {
-                    iconBtn.style.display = 'none';
-                }
-            }, 150);
-        }
+        if (!isVisible || !iconBtn) return;
+        isVisible = false;
+        iconBtn.style.opacity = '0';
+        if (hideTimer !== null) clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+            hideTimer = null;
+            if (iconBtn && !isVisible) {
+                iconBtn.style.display = 'none';
+            }
+        }, 150);
     }
 
     document.addEventListener('mouseup', (e) => {
-        // Wait a tick to let the selection settle
-        setTimeout(() => {
+        if (e.button !== 0) return;
+        if (iconBtn && (e.target === iconBtn || iconBtn.contains(e.target))) return;
+
+        if (mouseUpTimer !== null) clearTimeout(mouseUpTimer);
+        mouseUpTimer = setTimeout(() => {
+            mouseUpTimer = null;
             const selection = window.getSelection();
-            if (selection && selection.toString().trim() !== '') {
-                // Ignore if the selection is inside an editable field like textarea/input
-                // as the bounding rect might act weird, but it's okay for most basic usage.
-                const activeEl = document.activeElement;
-                if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
-                    hideIcon();
+            if (!selection || selection.isCollapsed) {
+                hideIcon();
+                return;
+            }
+
+            const activeEl = document.activeElement;
+            if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
+                hideIcon();
+                return;
+            }
+
+            if (selection.toString().trim() === '') {
+                hideIcon();
+                return;
+            }
+
+            try {
+                const range = selection.getRangeAt(0);
+                // Anchor to the last non-empty client rect so multi-line selections
+                // place the icon right at the end of the selection near the cursor.
+                const rects = range.getClientRects();
+                let targetRect = null;
+                for (let i = rects.length - 1; i >= 0; i--) {
+                    if (rects[i].width > 0 && rects[i].height > 0) {
+                        targetRect = rects[i];
+                        break;
+                    }
+                }
+                if (!targetRect) {
+                    const bounding = range.getBoundingClientRect();
+                    if (bounding.width > 0 && bounding.height > 0) {
+                        targetRect = bounding;
+                    }
+                }
+                if (targetRect) {
+                    showIcon(targetRect);
                     return;
                 }
+            } catch { /* ignore range errors */ }
 
-                try {
-                    const range = selection.getRangeAt(0);
-                    const rect = range.getBoundingClientRect();
-                    
-                    if (rect.width > 0 && rect.height > 0) {
-                        showIcon(rect);
-                        return;
-                    }
-                } catch (err) {
-                    // Ignore range get errors
-                }
-            }
             hideIcon();
         }, 10);
-    });
+    }, { passive: true });
 
     document.addEventListener('mousedown', (e) => {
-        if (iconBtn && e.target !== iconBtn && !iconBtn.contains(e.target)) {
+        if (isVisible && iconBtn && e.target !== iconBtn && !iconBtn.contains(e.target)) {
             hideIcon();
         }
-    });
+    }, { passive: true });
 
     document.addEventListener('selectionchange', () => {
-        // Selection change happens rapidly during drag.
-        // It's usually better to just let mouseup handle it, but if selection is empty we hide.
+        // O(1) collapsed check avoids expensive selection.toString() layout work during drag
+        if (!isVisible) return;
         const selection = window.getSelection();
-        if (!selection || selection.toString().trim() === '') {
+        if (!selection || selection.isCollapsed) {
             hideIcon();
         }
-    });
+    }, { passive: true });
 
+    document.addEventListener('keydown', (e) => {
+        if (isVisible && e.key === 'Escape') {
+            hideIcon();
+        }
+    }, { passive: true });
 })();

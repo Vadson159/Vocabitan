@@ -43,7 +43,10 @@ class DisplayController {
 
         const manifest = chrome.runtime.getManifest();
 
-        const {platform: {os}} = await this._api.getEnvironmentInfo();
+        const [{platform: {os}}, optionsFull] = await Promise.all([
+            this._api.getEnvironmentInfo(),
+            this._api.optionsGetFull(),
+        ]);
         this._hotkeyUtil.os = os;
 
         this._showExtensionInfo(manifest);
@@ -51,7 +54,6 @@ class DisplayController {
         this._setupButtonEvents('.action-open-search', 'openSearchPage', chrome.runtime.getURL('/search.html'), this._onSearchClick.bind(this));
         this._setupButtonEvents('.action-open-info', 'openInfoPage', chrome.runtime.getURL('/info.html'));
 
-        const optionsFull = await this._api.optionsGetFull();
         this._optionsFull = optionsFull;
 
         void this._setupHotkeys();

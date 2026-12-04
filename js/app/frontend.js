@@ -267,11 +267,11 @@ export class Frontend {
 
     /**
      * @param {{selectionText?: string}} [params]
-     * @returns {void}
+     * @returns {Promise<boolean>}
      */
-    _onApiScanSelectedText(params) {
+    async _onApiScanSelectedText(params) {
         const selectionText = params?.selectionText || '';
-        void this._scanSelectedText(false, true, true, selectionText);
+        return await this._scanSelectedText(false, true, true, selectionText);
     }
 
     /**

@@ -17,15 +17,8 @@
  */
 
 (async () => {
-    const src = chrome.runtime.getURL('js/app/content-script-main.js');
-    // eslint-disable-next-line no-unsanitized/method
-    await import(src);
-    
-    // Inject VocabCurve Highlighter
-    const highlighterSrc = chrome.runtime.getURL('js/app/vocabcurve-highlighter.js');
-    await import(highlighterSrc);
-    
-    // Inject Selection Icon
-    const selectionIconSrc = chrome.runtime.getURL('js/app/selection-icon.js');
-    await import(selectionIconSrc);
+    const mainPromise = import(chrome.runtime.getURL('js/app/content-script-main.js'));
+    const highlighterPromise = import(chrome.runtime.getURL('js/app/vocabcurve-highlighter.js'));
+    const selectionIconPromise = import(chrome.runtime.getURL('js/app/selection-icon.js'));
+    await Promise.allSettled([mainPromise, highlighterPromise, selectionIconPromise]);
 })();

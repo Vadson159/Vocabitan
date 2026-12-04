@@ -3,29 +3,29 @@
 
     "manifest_version": 3,
     "name": "Vocabitan",
-    "version": "26.3.16.0",
+    "version": "1.0.0",
     "description": "Popup dictionary for language learning",
     "author": {
         "email": "themoeway@googlegroups.com"
     },
     "icons": {
-        "16": "vocabitan_ico.ico",
-        "19": "vocabitan_ico.ico",
-        "32": "vocabitan_ico.ico",
-        "38": "vocabitan_ico.ico",
-        "48": "vocabitan_ico.ico",
-        "64": "vocabitan_ico.ico",
-        "128": "vocabitan_ico.ico"
+        "16": "images/icon16.png",
+        "19": "images/icon19.png",
+        "32": "images/icon32.png",
+        "38": "images/icon38.png",
+        "48": "images/icon48.png",
+        "64": "images/icon64.png",
+        "128": "images/icon128.png"
     },
     "action": {
         "default_icon": {
-            "16": "vocabitan_ico.ico",
-            "19": "vocabitan_ico.ico",
-            "32": "vocabitan_ico.ico",
-            "38": "vocabitan_ico.ico",
-            "48": "vocabitan_ico.ico",
-            "64": "vocabitan_ico.ico",
-            "128": "vocabitan_ico.ico"
+            "16": "images/icon16.png",
+            "19": "images/icon19.png",
+            "32": "images/icon32.png",
+            "38": "images/icon38.png",
+            "48": "images/icon48.png",
+            "64": "images/icon64.png",
+            "128": "images/icon128.png"
         },
         "default_title": "Vocabitan",
         "default_popup": "action-popup.html"

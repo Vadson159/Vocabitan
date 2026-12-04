@@ -1,90 +1,147 @@
-document.addEventListener('DOMContentLoaded', async () => {
-    const tgtLangInput = document.getElementById('vocabcurve-tgt-lang');
-    const clearTextsBtn = document.getElementById('vocabcurve-clear-texts');
-    const clearMediaBtn = document.getElementById('vocabcurve-clear-media');
+const initVocabCurveSettings = async () => {
+    const tgtLangInput = /** @type {?HTMLInputElement} */ (document.getElementById('vocabcurve-tgt-lang'));
+    const clearTextsBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vocabcurve-clear-texts'));
+    const clearMediaBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vocabcurve-clear-media'));
 
-    // --- Backend Connection UI ---
-    const backendUrlInput = document.getElementById('vc-backend-url');
-    const reconnectBtn = document.getElementById('vc-backend-reconnect');
+    // --- Groq translation settings ---
+    const groqKeyInput = /** @type {?HTMLInputElement} */ (document.getElementById('vocabcurve-groq-key'));
+    const groqModelInput = /** @type {?HTMLInputElement} */ (document.getElementById('vocabcurve-groq-model'));
+    const groqTestBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vocabcurve-groq-test'));
+    const groqTestResult = document.getElementById('vocabcurve-groq-test-result');
+
+    // --- Backend Connection UI (both top & Anki section indicators) ---
+    const backendUrlInput = /** @type {?HTMLInputElement} */ (document.getElementById('vc-backend-url'));
+    const reconnectBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vc-backend-reconnect'));
     const statusDot = document.getElementById('vc-backend-status-dot');
     const statusText = document.getElementById('vc-backend-status-text');
+    const topStatusIndicator = document.getElementById('vocabcurve-status-indicator');
 
     function updateBackendStatusUI(online, url) {
+        const color = online ? '#4CAF50' : '#f44336';
+        const glow = `0 0 8px ${color}`;
+
         if (statusDot && statusText) {
-            if (online) {
-                statusDot.style.backgroundColor = '#4CAF50';
-                statusDot.style.boxShadow = '0 0 8px #4CAF50';
-                statusText.textContent = `Online — ${url}`;
-                statusText.style.color = '#4CAF50';
-            } else {
-                statusDot.style.backgroundColor = '#f44336';
-                statusDot.style.boxShadow = '0 0 8px #f44336';
-                statusText.textContent = 'Offline — start the backend via start_backend.bat';
-                statusText.style.color = '#f44336';
-            }
+            statusDot.style.backgroundColor = color;
+            statusDot.style.boxShadow = glow;
+            statusText.textContent = online
+                ? `Online — ${url}`
+                : 'Offline — start the backend via start_backend.bat';
+            statusText.style.color = color;
+        }
+        if (topStatusIndicator) {
+            topStatusIndicator.style.backgroundColor = color;
+            topStatusIndicator.style.boxShadow = glow;
+            topStatusIndicator.title = online ? `Online (${url})` : 'Offline';
         }
         if (backendUrlInput && url) {
             backendUrlInput.value = url;
         }
     }
 
-    // Listen for auto-discovery events from the API
     window.addEventListener('vc-backend-status', (e) => {
-        updateBackendStatusUI(e.detail.online, e.detail.url);
+        const detail = /** @type {CustomEvent} */ (e).detail;
+        if (detail) {
+            updateBackendStatusUI(detail.online, detail.url);
+        }
     });
 
-    // Load saved URL into input
     if (backendUrlInput) {
-        backendUrlInput.value = localStorage.getItem('vc-backend-url') || 'http://localhost:8000/api';
+        const initialUrl = window.vocabCurveApi?.baseUrl ||
+                           localStorage.getItem('vc-backend-url') ||
+                           'http://127.0.0.1:8000/api';
+        backendUrlInput.value = initialUrl;
 
-        // Manual URL change
         backendUrlInput.addEventListener('change', async (e) => {
-            let url = e.target.value.trim();
-            if (url && !url.endsWith('/api')) {
-                url = url.replace(/\/+$/, '') + '/api';
-                backendUrlInput.value = url;
-            }
-            localStorage.setItem('vc-backend-url', url);
+            const raw = /** @type {HTMLInputElement} */ (e.target).value;
             if (window.vocabCurveApi) {
-                window.vocabCurveApi.baseUrl = url;
+                const normalized = window.vocabCurveApi.setBaseUrl(raw);
+                backendUrlInput.value = normalized;
                 const isOnline = await window.vocabCurveApi.checkStatus();
-                updateBackendStatusUI(isOnline, url);
+                updateBackendStatusUI(isOnline, normalized);
             }
         });
     }
 
-    // Reconnect / auto-discover button
     if (reconnectBtn) {
         reconnectBtn.addEventListener('click', async () => {
             reconnectBtn.textContent = '⌛ Scanning...';
             reconnectBtn.disabled = true;
-            if (window.vocabCurveApi) {
-                await window.vocabCurveApi.rediscover();
-                const url = window.vocabCurveApi.baseUrl;
-                const online = window.vocabCurveApi.isOnline;
-                updateBackendStatusUI(online, url);
-                if (backendUrlInput) backendUrlInput.value = url;
+            try {
+                if (window.vocabCurveApi) {
+                    await window.vocabCurveApi.rediscover();
+                    updateBackendStatusUI(window.vocabCurveApi.isOnline, window.vocabCurveApi.baseUrl);
+                }
+            } finally {
+                reconnectBtn.textContent = '🔍 Auto-discover';
+                reconnectBtn.disabled = false;
             }
-            reconnectBtn.textContent = '🔍 Auto-discover';
-            reconnectBtn.disabled = false;
         });
     }
 
-    // Initial status check
-    if (window.vocabCurveApi) {
-        const isOnline = await window.vocabCurveApi.checkStatus();
-        updateBackendStatusUI(isOnline, window.vocabCurveApi.baseUrl);
-    }
-
     if (tgtLangInput) {
-        let currentLang = localStorage.getItem('vocabcurve_tgt_lang') || 'rus_Cyrl';
+        const currentLang = localStorage.getItem('vocabcurve_tgt_lang') || 'rus_Cyrl';
         tgtLangInput.value = currentLang;
         chrome.storage.local.set({ vocabcurve_tgt_lang: currentLang });
 
         tgtLangInput.addEventListener('change', (e) => {
-            const val = e.target.value;
+            const val = /** @type {HTMLInputElement} */ (e.target).value.trim() || 'rus_Cyrl';
             localStorage.setItem('vocabcurve_tgt_lang', val);
             chrome.storage.local.set({ vocabcurve_tgt_lang: val });
+        });
+    }
+
+    if (groqKeyInput) {
+        groqKeyInput.value = localStorage.getItem('vocabcurve_groq_api_key') || '';
+        groqKeyInput.addEventListener('change', (e) => {
+            const val = /** @type {HTMLInputElement} */ (e.target).value.trim();
+            if (val) {
+                localStorage.setItem('vocabcurve_groq_api_key', val);
+            } else {
+                localStorage.removeItem('vocabcurve_groq_api_key');
+            }
+            if (groqTestResult) groqTestResult.textContent = '';
+        });
+    }
+
+    if (groqModelInput) {
+        groqModelInput.value = localStorage.getItem('vocabcurve_groq_model') || '';
+        groqModelInput.addEventListener('change', (e) => {
+            const val = /** @type {HTMLInputElement} */ (e.target).value.trim();
+            if (val) {
+                localStorage.setItem('vocabcurve_groq_model', val);
+            } else {
+                localStorage.removeItem('vocabcurve_groq_model');
+            }
+            window.groqTranslator?.clearCache?.();
+            if (groqTestResult) groqTestResult.textContent = '';
+        });
+    }
+
+    if (groqTestBtn) {
+        groqTestBtn.addEventListener('click', async () => {
+            const setResult = (text, color) => {
+                if (!groqTestResult) return;
+                groqTestResult.textContent = text;
+                groqTestResult.style.color = color;
+            };
+
+            groqTestBtn.disabled = true;
+            const viaGroq = Boolean(window.groqTranslator && window.groqTranslator.isConfigured);
+            setResult(viaGroq ? '⌛ Calling Groq...' : '⌛ Calling backend...', 'inherit');
+
+            try {
+                const res = await window.vocabCurveApi.translateSentence('Good morning', 'en', 'de');
+                if (res.status === 'success') {
+                    const via = viaGroq ? 'Groq direct' : 'backend';
+                    setResult(`✅ "${res.translation}" (via ${via})`, '#4CAF50');
+                } else {
+                    setResult(`❌ ${res.message}`, '#f44336');
+                }
+            } catch (err) {
+                setResult(`❌ ${err.message}`, '#f44336');
+            } finally {
+                groqTestBtn.disabled = false;
+            }
         });
     }
 
@@ -110,15 +167,73 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Anki Settings Enhancement
-    const deckSelect = document.getElementById('vc-anki-deck');
-    const modelSelect = document.getElementById('vc-anki-model');
-    const refreshBtn = document.getElementById('vc-anki-refresh');
-    const babbelBtn = document.getElementById('vc-anki-setup-babbel');
-    const fieldSelects = document.querySelectorAll('.vc-field-select');
+    // Sync Yomitan's Anki server & API key inputs with VocabCurve Anki client
+    const ankiServerInput = /** @type {?HTMLInputElement} */ (document.querySelector('[data-setting="anki.server"]'));
+    if (ankiServerInput) {
+        ankiServerInput.addEventListener('change', () => {
+            const val = ankiServerInput.value.trim();
+            if (val) {
+                localStorage.setItem('vc-anki-server', val);
+            } else {
+                localStorage.removeItem('vc-anki-server');
+            }
+        });
+    }
+    const ankiKeyInput = /** @type {?HTMLInputElement} */ (document.getElementById('anki-api-key-input'));
+    if (ankiKeyInput) {
+        ankiKeyInput.addEventListener('change', () => {
+            const val = ankiKeyInput.value.trim();
+            if (val) {
+                localStorage.setItem('vc-anki-key', val);
+            } else {
+                localStorage.removeItem('vc-anki-key');
+            }
+        });
+    }
 
-    async function refreshAnkiData() {
-        if (!deckSelect || !modelSelect) return;
+    // --- Anki Settings Enhancement ---
+    const deckSelect = /** @type {?HTMLSelectElement} */ (document.getElementById('vc-anki-deck'));
+    const modelSelect = /** @type {?HTMLSelectElement} */ (document.getElementById('vc-anki-model'));
+    const refreshBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vc-anki-refresh'));
+    const babbelBtn = /** @type {?HTMLButtonElement} */ (document.getElementById('vc-anki-setup-babbel'));
+    const presetSelect = /** @type {?HTMLSelectElement} */ (document.getElementById('vc-anki-preset'));
+    const fieldSelects = /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll('.vc-field-select'));
+
+    /**
+     * @param {HTMLSelectElement} selectEl
+     * @param {string[]} values
+     * @param {?string} selectedVal
+     * @param {boolean} [includeNone]
+     */
+    function populateSelectOptions(selectEl, values, selectedVal, includeNone = false) {
+        const fragment = document.createDocumentFragment();
+        if (includeNone) {
+            fragment.appendChild(new Option('(None)', ''));
+        }
+        for (let i = 0, ii = values.length; i < ii; i++) {
+            const item = values[i];
+            const opt = new Option(item, item, false, item === selectedVal);
+            fragment.appendChild(opt);
+        }
+        selectEl.textContent = '';
+        selectEl.appendChild(fragment);
+    }
+
+    async function refreshFields(modelName) {
+        if (!modelName) return;
+        try {
+            const fields = await window.vocabCurveApi.getAnkiModelFields(modelName);
+            fieldSelects.forEach((select) => {
+                const savedField = localStorage.getItem(select.id);
+                populateSelectOptions(select, fields, savedField, true);
+            });
+        } catch (err) {
+            console.warn('[VocabCurve] Failed to fetch fields:', err);
+        }
+    }
+
+    async function refreshAnkiData(showErrorAlert = false) {
+        if (!deckSelect || !modelSelect || !window.vocabCurveApi) return;
 
         try {
             const [decks, models] = await Promise.all([
@@ -129,217 +244,188 @@ document.addEventListener('DOMContentLoaded', async () => {
             const savedDeck = localStorage.getItem('vc-anki-deck');
             const savedModel = localStorage.getItem('vc-anki-model');
 
-            // Populate Decks
-            deckSelect.innerHTML = decks.map(d => `<option value="${d}" ${d === savedDeck ? 'selected' : ''}>${d}</option>`).join('');
-            if (!savedDeck && decks.length > 0) localStorage.setItem('vc-anki-deck', decks[0]);
+            populateSelectOptions(deckSelect, decks, savedDeck);
+            if (!savedDeck && decks.length > 0) {
+                localStorage.setItem('vc-anki-deck', decks[0]);
+            }
 
-            // Populate Models
-            modelSelect.innerHTML = models.map(m => `<option value="${m}" ${m === savedModel ? 'selected' : ''}>${m}</option>`).join('');
-            if (!savedModel && models.length > 0) localStorage.setItem('vc-anki-model', models[0]);
+            populateSelectOptions(modelSelect, models, savedModel);
+            if (!savedModel && models.length > 0) {
+                localStorage.setItem('vc-anki-model', models[0]);
+            }
 
-            // Trigger field refresh for currently selected model
             if (modelSelect.value) {
                 await refreshFields(modelSelect.value);
             }
-
         } catch (err) {
-            console.error('[VocabCurve] Failed to fetch Anki data:', err);
-            alert('Could not connect to Anki. Make sure Anki is running with AnkiConnect installed.');
+            if (showErrorAlert) {
+                console.error('[VocabCurve] Failed to fetch Anki data:', err);
+                alert('Could not connect to Anki. Make sure Anki is running with AnkiConnect installed.');
+            }
         }
     }
 
-    async function refreshFields(modelName) {
-        try {
-            const fields = await window.vocabCurveApi.getAnkiModelFields(modelName);
-            fieldSelects.forEach(select => {
-                const savedField = localStorage.getItem(select.id);
-                select.innerHTML = '<option value="">(None)</option>' + 
-                    fields.map(f => `<option value="${f}" ${f === savedField ? 'selected' : ''}>${f}</option>`).join('');
-            });
-        } catch (err) {
-            console.error('[VocabCurve] Failed to fetch fields:', err);
+    async function applyBabbelPreset(enableAutoSync = false) {
+        const targetModel = 'Vocabitan Babbel V3';
+        await window.vocabCurveApi.createBabbelModel();
+        await refreshAnkiData(false);
+
+        if (modelSelect) {
+            modelSelect.value = targetModel;
+            localStorage.setItem('vc-anki-model', targetModel);
+        }
+        await refreshFields(targetModel);
+
+        const mappings = {
+            'vc-anki-field-word': 'Word',
+            'vc-anki-field-dictionary': 'DictionaryInfo',
+            'vc-anki-field-translation': 'Translation',
+            'vc-anki-field-sentence-translation': 'SentenceTranslation',
+            'vc-anki-field-sentence': 'Context',
+            'vc-anki-field-image': 'Image',
+            'vc-anki-field-word-tts': 'WordAudio',
+            'vc-anki-field-sentence-tts': 'ContextAudio'
+        };
+        for (const [id, val] of Object.entries(mappings)) {
+            const el = /** @type {?HTMLSelectElement} */ (document.getElementById(id));
+            if (el) {
+                el.value = val;
+                localStorage.setItem(id, val);
+            }
+        }
+
+        const toggles = [
+            'vc-anki-export-word', 'vc-anki-export-dictionary', 'vc-anki-export-translation',
+            'vc-anki-export-sentence-translation', 'vc-anki-export-sentence', 'vc-anki-export-image',
+            'vc-anki-export-word-tts', 'vc-anki-export-sentence-tts'
+        ];
+        if (enableAutoSync) {
+            toggles.push('vc-anki-auto-sync');
+        }
+        for (const id of toggles) {
+            const el = /** @type {?HTMLInputElement} */ (document.getElementById(id));
+            if (el) {
+                el.checked = true;
+                localStorage.setItem(id, 'true');
+            }
         }
     }
 
-    // --- Anki Setup Presets ---
-    const presetSelect = document.getElementById('vc-anki-preset');
+    function applyMinimalPreset() {
+        const mappings = {
+            'vc-anki-field-word': 'Word',
+            'vc-anki-field-dictionary': '',
+            'vc-anki-field-translation': '',
+            'vc-anki-field-sentence': 'Context',
+            'vc-anki-field-image': '',
+            'vc-anki-field-word-tts': 'Audio',
+            'vc-anki-field-sentence-tts': ''
+        };
+        for (const [id, val] of Object.entries(mappings)) {
+            const el = /** @type {?HTMLSelectElement} */ (document.getElementById(id));
+            if (el) {
+                el.value = val;
+                localStorage.setItem(id, val || '(None)');
+            }
+        }
+
+        const active = ['vc-anki-export-word', 'vc-anki-export-word-tts'];
+        const inactive = ['vc-anki-export-dictionary', 'vc-anki-export-translation', 'vc-anki-export-image'];
+        for (const id of active) {
+            const el = /** @type {?HTMLInputElement} */ (document.getElementById(id));
+            if (el) el.checked = true;
+            localStorage.setItem(id, 'true');
+        }
+        for (const id of inactive) {
+            const el = /** @type {?HTMLInputElement} */ (document.getElementById(id));
+            if (el) el.checked = false;
+            localStorage.setItem(id, 'false');
+        }
+
+        alert('Minimalist Preset Applied (Manual Model Selection may be required if fields differ).');
+    }
+
     if (presetSelect) {
-        const savedPreset = localStorage.getItem('vc-anki-preset') || 'manual';
-        presetSelect.value = savedPreset;
+        presetSelect.value = localStorage.getItem('vc-anki-preset') || 'manual';
 
         presetSelect.addEventListener('change', async (e) => {
-            const preset = e.target.value;
+            const preset = /** @type {HTMLSelectElement} */ (e.target).value;
             localStorage.setItem('vc-anki-preset', preset);
 
             if (preset === 'babbel-v3') {
-                if (!confirm('Apply "Babbel V3" preset? This will create a specific Note Type in Anki and auto-configure all fields. Continue?')) {
+                if (!confirm('Apply "Babbel V3" preset? This will create/update Note Type "Vocabitan Babbel V3" in Anki and auto-configure all fields. Continue?')) {
                     presetSelect.value = 'manual';
+                    localStorage.setItem('vc-anki-preset', 'manual');
                     return;
                 }
-                await applyBabbelPreset();
+                presetSelect.disabled = true;
+                try {
+                    await applyBabbelPreset(false);
+                    alert('Babbel V3 Preset Applied!');
+                } catch (err) {
+                    console.error('Babbel preset error:', err);
+                    alert('Failed to apply Babbel preset. Is Anki open?');
+                    presetSelect.value = 'manual';
+                    localStorage.setItem('vc-anki-preset', 'manual');
+                } finally {
+                    presetSelect.disabled = false;
+                }
             } else if (preset === 'minimal') {
-                await applyMinimalPreset();
+                applyMinimalPreset();
             }
         });
     }
 
-    async function applyBabbelPreset() {
-        try {
-            const presetEl = document.getElementById('vc-anki-preset');
-            if (presetEl) presetEl.disabled = true;
-
-            await window.vocabCurveApi.createBabbelModel();
-            await refreshAnkiData();
-            
-            // Set model
-            const targetModel = 'Vocabitan Babbel V3';
-            modelSelect.value = targetModel;
-            localStorage.setItem('vc-anki-model', targetModel);
-            await refreshFields(targetModel);
-
-            // Detailed mapping
-            const mappings = {
-                'vc-anki-field-word': 'Word',
-                'vc-anki-field-dictionary': 'DictionaryInfo',
-                'vc-anki-field-translation': 'Translation',
-                'vc-anki-field-sentence-translation': 'SentenceTranslation',
-                'vc-anki-field-sentence': 'Context',
-                'vc-anki-field-image': 'Image',
-                'vc-anki-field-word-tts': 'WordAudio',
-                'vc-anki-field-sentence-tts': 'ContextAudio'
-            };
-            for (const [id, val] of Object.entries(mappings)) {
-                const el = document.getElementById(id);
-                if (el) { el.value = val; localStorage.setItem(id, val); }
-            }
-
-            // Toggles
-            const toggles = [
-                'vc-anki-export-word', 'vc-anki-export-dictionary', 'vc-anki-export-translation',
-                'vc-anki-export-sentence-translation', 'vc-anki-export-sentence', 'vc-anki-export-image',
-                'vc-anki-export-word-tts', 'vc-anki-export-sentence-tts'
-            ];
-            toggles.forEach(id => {
-                const el = document.getElementById(id);
-                if (el) { el.checked = true; localStorage.setItem(id, 'true'); }
-            });
-
-            if (presetEl) presetEl.disabled = false;
-            alert('Babbel V3 Preset Applied!');
-        } catch (err) {
-            console.error('Babbel preset error:', err);
-            alert('Failed to apply Babbel preset. Is Anki open?');
-            if (presetSelect) presetSelect.value = 'manual';
-        }
-    }
-
-    async function applyMinimalPreset() {
-        // Minimal doesn't need a special note type, just maps common fields
-        const mappings = {
-            'vc-anki-field-word': 'Word',
-            'vc-anki-field-dictionary': '(None)',
-            'vc-anki-field-translation': '(None)',
-            'vc-anki-field-sentence': 'Context',
-            'vc-anki-field-image': '(None)',
-            'vc-anki-field-word-tts': 'Audio',
-            'vc-anki-field-sentence-tts': '(None)'
-        };
-        for (const [id, val] of Object.entries(mappings)) {
-            const el = document.getElementById(id);
-            if (el) { el.value = val; localStorage.setItem(id, val); }
-        }
-        // Specific toggles
-        const active = ['vc-anki-export-word', 'vc-anki-export-word-tts'];
-        const inactive = ['vc-anki-export-dictionary', 'vc-anki-export-translation', 'vc-anki-export-image'];
-        active.forEach(id => { const el = document.getElementById(id); if(el) el.checked=true; localStorage.setItem(id, 'true'); });
-        inactive.forEach(id => { const el = document.getElementById(id); if(el) el.checked=false; localStorage.setItem(id, 'false'); });
-        
-        alert('Minimalist Preset Applied (Manual Model Selection may be required if fields differ).');
-    }
-
     if (refreshBtn) {
-        refreshBtn.addEventListener('click', refreshAnkiData);
+        refreshBtn.addEventListener('click', () => {
+            window.dispatchEvent(new CustomEvent('vc-anki-refresh-requested'));
+            void refreshAnkiData(true);
+        });
     }
 
     if (babbelBtn) {
         babbelBtn.addEventListener('click', async () => {
-            if (!confirm('This will create a new Note Type "Vocabitan Babbel V2" in your Anki and configure all settings to match the Babbel-style layout. Continue?')) return;
-            
+            if (!confirm('This will create/update Note Type "Vocabitan Babbel V3" in your Anki and configure all settings to match the Babbel-style layout. Continue?')) {
+                return;
+            }
+            babbelBtn.disabled = true;
+            babbelBtn.textContent = '⌛ Creating...';
             try {
-                babbelBtn.textContent = '⌛ Creating...';
-                await window.vocabCurveApi.createBabbelModel();
-                
-                // 1. Force refresh lists
-                await refreshAnkiData();
-                
-                // 2. Select the new model
-                modelSelect.value = 'Vocabitan Babbel V3';
-                localStorage.setItem('vc-anki-model', 'Vocabitan Babbel V3');
-                
-                // 3. Update field mappings to match the new model's fields
-                await refreshFields('Vocabitan Babbel V3');
-                
-                const mappings = {
-                    'vc-anki-field-word': 'Word',
-                    'vc-anki-field-dictionary': 'DictionaryInfo',
-                    'vc-anki-field-translation': 'Translation',
-                    'vc-anki-field-sentence-translation': 'SentenceTranslation',
-                    'vc-anki-field-sentence': 'Context',
-                    'vc-anki-field-image': 'Image',
-                    'vc-anki-field-word-tts': 'WordAudio',
-                    'vc-anki-field-sentence-tts': 'ContextAudio'
-                };
-
-                for (const [id, fieldName] of Object.entries(mappings)) {
-                    const el = document.getElementById(id);
-                    if (el) {
-                        el.value = fieldName;
-                        localStorage.setItem(id, fieldName);
-                    }
-                }
-
-                // 4. Enable all toggles
-                const toggles = [
-                    'vc-anki-export-word', 'vc-anki-export-dictionary', 'vc-anki-export-translation',
-                    'vc-anki-export-sentence-translation', 'vc-anki-export-sentence',
-                    'vc-anki-export-image', 'vc-anki-export-word-tts', 'vc-anki-export-sentence-tts',
-                    'vc-anki-auto-sync'
-                ];
-                toggles.forEach(id => {
-                    const el = document.getElementById(id);
-                    if (el) { el.checked = true; localStorage.setItem(id, 'true'); }
-                });
-
+                await applyBabbelPreset(true);
+                window.dispatchEvent(new CustomEvent('vc-anki-refresh-requested'));
                 babbelBtn.textContent = '✅ Setup Complete!';
-                setTimeout(() => { babbelBtn.textContent = 'Setup Babbel-Style'; }, 3000);
+                setTimeout(() => { babbelBtn.textContent = '✨ Setup Babbel-Style'; }, 3000);
                 alert('Babbel-style mode configured successfully!');
-
             } catch (err) {
                 console.error('[VocabCurve] Babbel setup failed:', err);
                 alert('Failed to setup Babbel-style: ' + err.message);
                 babbelBtn.textContent = '❌ Failed';
+                setTimeout(() => { babbelBtn.textContent = '✨ Setup Babbel-Style'; }, 3000);
+            } finally {
+                babbelBtn.disabled = false;
             }
         });
     }
 
     if (deckSelect) {
-        deckSelect.addEventListener('change', (e) => localStorage.setItem('vc-anki-deck', e.target.value));
+        deckSelect.addEventListener('change', (e) => {
+            localStorage.setItem('vc-anki-deck', /** @type {HTMLSelectElement} */ (e.target).value);
+        });
     }
 
     if (modelSelect) {
         modelSelect.addEventListener('change', async (e) => {
-            const val = e.target.value;
+            const val = /** @type {HTMLSelectElement} */ (e.target).value;
             localStorage.setItem('vc-anki-model', val);
             await refreshFields(val);
         });
     }
 
-    fieldSelects.forEach(select => {
-        select.addEventListener('change', (e) => localStorage.setItem(select.id, e.target.value));
+    fieldSelects.forEach((select) => {
+        select.addEventListener('change', (e) => {
+            localStorage.setItem(select.id, /** @type {HTMLSelectElement} */ (e.target).value);
+        });
     });
-
-    // Initial load
-    refreshAnkiData();
 
     // Preserve boolean toggles
     const boolSettings = [
@@ -348,52 +434,83 @@ document.addEventListener('DOMContentLoaded', async () => {
         'vc-anki-export-image', 'vc-anki-export-word-tts', 'vc-anki-export-sentence-tts',
         'vc-anki-allow-duplicate', 'vc-anki-auto-sync'
     ];
-    boolSettings.forEach(id => {
-        const el = document.getElementById(id);
+    for (const id of boolSettings) {
+        const el = /** @type {?HTMLInputElement} */ (document.getElementById(id));
         if (el) {
             const saved = localStorage.getItem(id);
-            if (saved !== null) el.checked = (saved === 'true');
-            el.addEventListener('change', (e) => localStorage.setItem(id, e.target.checked));
+            if (saved !== null) {
+                el.checked = (saved === 'true');
+            } else {
+                // Persist initial HTML default so popup/search pages read identical state
+                localStorage.setItem(id, String(el.checked));
+            }
+            el.addEventListener('change', (e) => {
+                localStorage.setItem(id, String(/** @type {HTMLInputElement} */ (e.target).checked));
+            });
         }
-    });
+    }
 
     // Preserve voice select dropdowns
     const voiceLangs = ['en', 'es', 'de', 'ru', 'pl'];
-    voiceLangs.forEach(lang => {
+    for (const lang of voiceLangs) {
         const id = `vc-tts-voice-${lang}`;
-        const el = document.getElementById(id);
+        const el = /** @type {?HTMLSelectElement} */ (document.getElementById(id));
         if (el) {
             const saved = localStorage.getItem(id);
             if (saved !== null) el.value = saved;
-            el.addEventListener('change', (e) => localStorage.setItem(id, e.target.value.trim()));
+            el.addEventListener('change', (e) => {
+                localStorage.setItem(id, /** @type {HTMLSelectElement} */ (e.target).value.trim());
+            });
         }
-    });
+    }
 
-    // TTS Voice Testing
-    document.querySelectorAll('.vc-tts-test-btn').forEach(btn => {
+    // TTS Voice Testing (shared Audio instance so clicks never overlap)
+    /** @type {?HTMLAudioElement} */
+    let testAudio = null;
+    const testPhrases = {
+        en: 'Testing the selected English voice.',
+        es: 'Probando la voz española seleccionada.',
+        de: 'Testen der ausgewählten deutschen Stimme.',
+        ru: 'Проверка выбранного русского голоса.',
+        pl: 'Testowanie wybranego polskiego głosu.'
+    };
+
+    document.querySelectorAll('.vc-tts-test-btn').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
-            const lang = e.currentTarget.getAttribute('data-lang');
-            const testPhrases = {
-                'en': 'Testing the selected English voice.',
-                'es': 'Probando la voz española seleccionada.',
-                'de': 'Testen der ausgewählten deutschen Stimme.',
-                'ru': 'Проверка выбранного русского голоса.',
-                'pl': 'Testowanie wybranego polskiego głosu.'
-            };
+            const buttonEl = /** @type {HTMLButtonElement} */ (e.currentTarget);
+            const lang = buttonEl.getAttribute('data-lang') || 'en';
             const text = testPhrases[lang] || 'Test';
-            
+
             try {
-                e.currentTarget.textContent = '⌛';
-                const currentVoice = document.getElementById(`vc-tts-voice-${lang}`)?.value || '';
+                buttonEl.textContent = '⌛';
+                const voiceSelect = /** @type {?HTMLSelectElement} */ (document.getElementById(`vc-tts-voice-${lang}`));
+                const currentVoice = voiceSelect?.value || '';
                 const url = await window.vocabCurveApi.generateTTS(text, 'test', lang, false, currentVoice);
-                const audio = new Audio(url);
-                audio.play();
-                e.currentTarget.textContent = '▶️';
+                if (testAudio) {
+                    testAudio.pause();
+                } else {
+                    testAudio = new Audio();
+                }
+                testAudio.src = url;
+                await testAudio.play();
+                buttonEl.textContent = '▶️';
             } catch (err) {
                 console.error('[VocabCurve] TTS Test failed:', err);
-                e.currentTarget.textContent = '❌';
-                setTimeout(() => { e.currentTarget.textContent = '▶️'; }, 2000);
+                buttonEl.textContent = '❌';
+                setTimeout(() => { buttonEl.textContent = '▶️'; }, 2000);
             }
         });
     });
-});
+
+    // Run initial backend check & silent Anki list load in parallel without blocking Settings page
+    void Promise.allSettled([
+        window.vocabCurveApi ? window.vocabCurveApi.checkStatus() : Promise.resolve(false),
+        refreshAnkiData(false)
+    ]);
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { void initVocabCurveSettings(); }, { once: true });
+} else {
+    void initVocabCurveSettings();
+}

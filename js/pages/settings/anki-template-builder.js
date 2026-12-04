@@ -1,114 +1,203 @@
 import {AnkiConnect} from '../../comm/anki-connect.js';
 
+const HTML_ESCAPE_MAP = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+};
+const HTML_ESCAPE_RE = /[&<>"']/g;
+
+function escapeHtml(str) {
+    return String(str || '').replace(HTML_ESCAPE_RE, (ch) => HTML_ESCAPE_MAP[ch]);
+}
+
 export class AnkiTemplateBuilder {
-    constructor() {
+    /**
+     * @param {import('./settings-controller.js').SettingsController} [settingsController]
+     */
+    constructor(settingsController = undefined) {
+        this._settingsController = settingsController;
         this._ankiConnect = new AnkiConnect();
-        
+
         this._elements = {
-            modelSelect: document.querySelector('#anki-builder-model-select'),
-            cardSelect: document.querySelector('#anki-builder-card-select'),
-            editor: document.querySelector('#anki-builder-editor'),
-            previewArea: document.querySelector('#anki-builder-preview-area'),
-            saveBtn: document.querySelector('#anki-template-save'),
-            tabRadios: document.querySelectorAll('input[name="anki-builder-tab"]'),
-            previewRadios: document.querySelectorAll('input[name="anki-builder-preview"]')
+            modelSelect: /** @type {?HTMLSelectElement} */ (document.querySelector('#anki-builder-model-select')),
+            cardSelect: /** @type {?HTMLSelectElement} */ (document.querySelector('#anki-builder-card-select')),
+            editor: /** @type {?HTMLTextAreaElement} */ (document.querySelector('#anki-builder-editor')),
+            previewArea: /** @type {?HTMLElement} */ (document.querySelector('#anki-builder-preview-area')),
+            saveBtn: /** @type {?HTMLButtonElement} */ (document.querySelector('#anki-template-save')),
+            tabRadios: /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('input[name="anki-builder-tab"]')),
+            previewRadios: /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('input[name="anki-builder-preview"]'))
         };
-        
+
         this._state = {
             models: [],
             currentModel: null,
-            templates: {}, // { "Card 1": { Front: "...", Back: "..." } }
-            css: "",
+            templates: {},
+            css: '',
             fields: [],
-            currentTab: 'front', // 'front', 'back', 'css'
-            currentPreview: 'front' // 'front', 'back'
+            currentTab: 'front',
+            currentPreview: 'front'
         };
 
-        this._shadowRoot = this._elements.previewArea.attachShadow({mode: 'open'});
+        this._previewRafId = 0;
+        this._listenersBound = false;
+        this._connectionFailed = false;
+        this._loadingModels = false;
+        this._shadowRoot = this._elements.previewArea
+            ? this._elements.previewArea.attachShadow({mode: 'open'})
+            : null;
     }
 
     async init() {
-        if (!this._elements.modelSelect) return;
-
-        // Fetch server details from settings or DOM 
-        const ankiServerInput = document.querySelector('[data-setting="anki.server"]');
-        if (ankiServerInput) {
-            this._ankiConnect.server = ankiServerInput.value || 'http://127.0.0.1:8765';
-        } else {
-            this._ankiConnect.server = 'http://127.0.0.1:8765';
-        }
-        this._ankiConnect.enabled = true; // Assume true since we are trying to use it
-
-        try {
-            this._state.models = await this._ankiConnect.getModelNames();
-        } catch (e) {
-            this._elements.modelSelect.innerHTML = '<option disabled selected>Anki connection failed</option>';
-            return;
-        }
-
-        this._elements.modelSelect.innerHTML = '<option disabled selected>Select an Anki Model...</option>';
-        for (const model of this._state.models) {
-            const option = document.createElement('option');
-            option.value = model;
-            option.textContent = model;
-            this._elements.modelSelect.appendChild(option);
-        }
+        const {modelSelect} = this._elements;
+        if (!modelSelect || !this._shadowRoot) return;
 
         this._setupEventListeners();
+        await this._loadModels();
+    }
+
+    async _syncAnkiConfig() {
+        let server = 'http://127.0.0.1:8765';
+        let apiKey = null;
+
+        try {
+            if (this._settingsController) {
+                const options = await this._settingsController.getOptions();
+                if (options?.anki?.server) {
+                    server = options.anki.server;
+                }
+                if (options?.anki?.apiKey) {
+                    apiKey = options.anki.apiKey;
+                }
+            } else {
+                const ankiServerInput = /** @type {?HTMLInputElement} */ (document.querySelector('[data-setting="anki.server"]'));
+                if (ankiServerInput?.value) {
+                    server = ankiServerInput.value;
+                }
+            }
+        } catch { /* ignore */ }
+
+        this._ankiConnect.server = server;
+        this._ankiConnect.apiKey = apiKey;
+        this._ankiConnect.enabled = true;
+
+        try {
+            localStorage.setItem('vc-anki-server', server);
+            if (apiKey) {
+                localStorage.setItem('vc-anki-key', apiKey);
+            } else {
+                localStorage.removeItem('vc-anki-key');
+            }
+        } catch { /* ignore */ }
+    }
+
+    async _loadModels() {
+        const {modelSelect} = this._elements;
+        if (!modelSelect || this._loadingModels) return;
+        this._loadingModels = true;
+
+        try {
+            await this._syncAnkiConfig();
+            this._state.models = await this._ankiConnect.getModelNames();
+            this._connectionFailed = false;
+
+            const previousValue = this._state.currentModel;
+            const fragment = document.createDocumentFragment();
+            const placeholder = new Option('Select an Anki Model...', '', !previousValue, !previousValue);
+            placeholder.disabled = true;
+            fragment.appendChild(placeholder);
+
+            for (const model of this._state.models) {
+                const selected = Boolean(previousValue && model === previousValue);
+                fragment.appendChild(new Option(model, model, selected, selected));
+            }
+            modelSelect.textContent = '';
+            modelSelect.appendChild(fragment);
+        } catch {
+            this._connectionFailed = true;
+            modelSelect.textContent = '';
+            const errOpt = new Option('Anki offline — click after starting Anki', '', true, true);
+            errOpt.disabled = true;
+            modelSelect.appendChild(errOpt);
+        } finally {
+            this._loadingModels = false;
+        }
     }
 
     _setupEventListeners() {
-        this._elements.modelSelect.addEventListener('change', () => this._onModelSelected());
-        this._elements.cardSelect.addEventListener('change', () => this._onCardSelected());
-        
-        this._elements.editor.addEventListener('input', () => this._onEditorInput());
-        
+        if (this._listenersBound) return;
+        this._listenersBound = true;
+
+        this._elements.modelSelect?.addEventListener('change', () => { void this._onModelSelected(); });
+        this._elements.modelSelect?.addEventListener('mousedown', () => {
+            if (this._connectionFailed) {
+                void this._loadModels();
+            }
+        });
+        this._elements.cardSelect?.addEventListener('change', () => this._onCardSelected());
+        this._elements.editor?.addEventListener('input', () => this._onEditorInput());
+
         for (const radio of this._elements.tabRadios) {
-            radio.addEventListener('change', (e) => this._onTabChanged(e.target.value));
+            radio.addEventListener('change', (e) => this._onTabChanged(/** @type {HTMLInputElement} */ (e.target).value));
         }
 
         for (const radio of this._elements.previewRadios) {
-            radio.addEventListener('change', (e) => this._onPreviewChanged(e.target.value));
+            radio.addEventListener('change', (e) => this._onPreviewChanged(/** @type {HTMLInputElement} */ (e.target).value));
         }
 
-        this._elements.saveBtn.addEventListener('click', () => this._onSave());
+        this._elements.saveBtn?.addEventListener('click', () => { void this._onSave(); });
+
+        window.addEventListener('vc-anki-refresh-requested', () => {
+            void this._loadModels();
+        });
+        if (this._settingsController) {
+            this._settingsController.on('optionsChanged', () => {
+                void this._syncAnkiConfig();
+                if (this._connectionFailed) {
+                    void this._loadModels();
+                }
+            });
+        }
     }
 
     async _onModelSelected() {
-        const modelName = this._elements.modelSelect.value;
+        const modelSelect = this._elements.modelSelect;
+        const cardSelect = this._elements.cardSelect;
+        if (!modelSelect || !cardSelect) return;
+
+        const modelName = modelSelect.value;
         this._state.currentModel = modelName;
-        
-        // Fetch all templates, css and fields for the model
+
         try {
             const [templates, stylingObj, fields] = await Promise.all([
                 this._ankiConnect.getModelTemplates(modelName),
                 this._ankiConnect.getModelStyling(modelName),
                 this._ankiConnect.getModelFieldNames(modelName)
             ]);
-            
+
             this._state.templates = templates;
-            this._state.css = stylingObj.css || "";
+            this._state.css = stylingObj.css || '';
             this._state.fields = fields;
 
-            // Populate cards select
-            this._elements.cardSelect.innerHTML = '';
-            for (const cardName in templates) {
-                const option = document.createElement('option');
-                option.value = cardName;
-                option.textContent = cardName;
-                this._elements.cardSelect.appendChild(option);
+            const fragment = document.createDocumentFragment();
+            const cardNames = Object.keys(templates);
+            for (const cardName of cardNames) {
+                fragment.appendChild(new Option(cardName, cardName));
             }
+            cardSelect.textContent = '';
+            cardSelect.appendChild(fragment);
 
-            if (Object.keys(templates).length > 0) {
-                this._elements.cardSelect.value = Object.keys(templates)[0];
+            if (cardNames.length > 0) {
+                cardSelect.value = cardNames[0];
             }
 
             this._updateEditorContent();
             this._updatePreview();
-
         } catch (e) {
-            console.error("Failed to load model details from Anki", e);
-            alert("Error loading model details from Anki: " + e.message);
+            console.error('Failed to load model details from Anki', e);
+            alert('Error loading model details from Anki: ' + e.message);
         }
     }
 
@@ -128,9 +217,12 @@ export class AnkiTemplateBuilder {
     }
 
     _onEditorInput() {
-        const value = this._elements.editor.value;
-        const cardName = this._elements.cardSelect.value;
-        
+        const editor = this._elements.editor;
+        const cardSelect = this._elements.cardSelect;
+        if (!editor || !cardSelect) return;
+
+        const value = editor.value;
+        const cardName = cardSelect.value;
         if (!cardName) return;
 
         if (this._state.currentTab === 'css') {
@@ -141,26 +233,38 @@ export class AnkiTemplateBuilder {
             this._state.templates[cardName].Back = value;
         }
 
-        this._updatePreview();
+        // Coalesce Shadow DOM updates to animation frames so rapid typing stays 60/120fps
+        if (this._previewRafId === 0) {
+            this._previewRafId = requestAnimationFrame(() => {
+                this._previewRafId = 0;
+                this._updatePreview();
+            });
+        }
     }
 
     _updateEditorContent() {
-        const cardName = this._elements.cardSelect.value;
+        const editor = this._elements.editor;
+        const cardSelect = this._elements.cardSelect;
+        if (!editor || !cardSelect) return;
+
+        const cardName = cardSelect.value;
         if (!cardName) return;
 
         const template = this._state.templates[cardName];
         if (!template) return;
 
         if (this._state.currentTab === 'css') {
-            this._elements.editor.value = this._state.css;
+            editor.value = this._state.css;
         } else if (this._state.currentTab === 'front') {
-            this._elements.editor.value = template.Front;
+            editor.value = template.Front;
         } else if (this._state.currentTab === 'back') {
-            this._elements.editor.value = template.Back;
+            editor.value = template.Back;
         }
     }
 
     _updatePreview() {
+        if (!this._shadowRoot || !this._elements.cardSelect) return;
+
         const cardName = this._elements.cardSelect.value;
         if (!cardName) {
             this._shadowRoot.innerHTML = '';
@@ -171,46 +275,42 @@ export class AnkiTemplateBuilder {
         if (!template) return;
 
         let html = this._state.currentPreview === 'front' ? template.Front : template.Back;
-        let css = this._state.css;
+        const css = this._state.css;
 
-        // Anki special field FrontSide replacement in Back Template
         if (this._state.currentPreview === 'back') {
             html = html.replace(/\{\{FrontSide\}\}/g, template.Front);
         }
 
-        // Render Anki fields to dummy placeholders
         let output = html;
-        
-        // Remove {{type:XXX}} as it causes UI layout issues in preview
-        output = output.replace(/\{\{type:(.*?)\}\}/g, '<input type="text" placeholder="Type answer..." class="demo-type-input" style="width:100%; border:1px solid #ccc; background:#fff; padding:5px; margin: 10px 0;">');
+        output = output.replace(
+            /\{\{type:(.*?)\}\}/g,
+            '<input type="text" placeholder="Type answer..." class="demo-type-input" style="width:100%; border:1px solid #ccc; background:#fff; padding:5px; margin: 10px 0;">'
+        );
+        // Support nested conditionals cleanly with bounded passes
+        for (let pass = 0; pass < 5; pass++) {
+            const prev = output;
+            output = output.replace(/\{\{#([^{}]+?)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_match, _field, content) => content);
+            output = output.replace(/\{\{\^([^{}]+?)\}\}([\s\S]*?)\{\{\/\1\}\}/g, '');
+            if (output === prev) break;
+        }
 
-        // Conditionals {{#Field}} ... {{/Field}}
-        output = output.replace(/\{\{#(.*?)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (match, field, content) => {
-            return content; // Always show truthy conditional branch
-        });
-        
-        // Negative Conditionals {{^Field}} ... {{/Field}}
-        output = output.replace(/\{\{\^(.*?)\}\}([\s\S]*?)\{\{\/\1\}\}/g, '');
-        
-        // Final Replacement for {{Field}}
-        output = output.replace(/\{\{(.*?)\}\}/g, (match, field) => {
-            field = field.trim();
-            // Drop modifiers
-            if (field.startsWith('text:')) field = field.replace('text:', '');
-            
-            field = field.trim();
+        output = output.replace(/\{\{([^{}]+?)\}\}/g, (_match, rawField) => {
+            let field = rawField.trim();
+            if (field.startsWith('text:')) field = field.slice(5).trim();
+            const lower = field.toLowerCase();
+            const safeField = escapeHtml(field);
 
-            if (field.toLowerCase().includes('image') || field.toLowerCase() === 'picture') {
-                return `<div style="max-width: 100%; height: 150px; background-color: rgba(255, 255, 255, 0.1); border: 1px dashed rgba(255, 255, 255, 0.3); display: flex; align-items: center; justify-content: center; color: #888;">[ ${field} Placeholder ]</div>`;
+            if (lower.includes('image') || lower === 'picture') {
+                return `<div style="max-width: 100%; height: 150px; background-color: rgba(255, 255, 255, 0.1); border: 1px dashed rgba(255, 255, 255, 0.3); display: flex; align-items: center; justify-content: center; color: #888;">[ ${safeField} Placeholder ]</div>`;
             }
-            if (field.toLowerCase().includes('audio') || field.toLowerCase().includes('sound')) {
-                return `<div style="display:inline-flex; width: 36px; height: 36px; border-radius: 50%; background-color: #333; align-items: center; justify-content: center; color: #fff; cursor: pointer;">▶</div>`;
+            if (lower.includes('audio') || lower.includes('sound')) {
+                return '<div style="display:inline-flex; width: 36px; height: 36px; border-radius: 50%; background-color: #333; align-items: center; justify-content: center; color: #fff; cursor: pointer;">▶</div>';
             }
-            
-            return `<span style="background: rgba(255,255,0,0.15); border-bottom: 1px dashed #ff0; padding: 1px 4px; color: #ffeb3b; border-radius: 3px;">[${field}]</span>`;
+
+            return `<span style="background: rgba(255,255,0,0.15); border-bottom: 1px dashed #ff0; padding: 1px 4px; color: #ffeb3b; border-radius: 3px;">[${safeField}]</span>`;
         });
-        
-        const fullHtml = `
+
+        this._shadowRoot.innerHTML = `
             <style>
                 :host {
                     display: block;
@@ -225,30 +325,31 @@ export class AnkiTemplateBuilder {
             </style>
             ${output}
         `;
-
-        this._shadowRoot.innerHTML = fullHtml;
     }
 
     async _onSave() {
-        if (!this._state.currentModel) return;
+        const saveBtn = this._elements.saveBtn;
+        if (!this._state.currentModel || !saveBtn) return;
 
-        this._elements.saveBtn.disabled = true;
-        this._elements.saveBtn.textContent = 'Saving...';
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
 
         try {
-            await this._ankiConnect.updateModelStyling(this._state.currentModel, this._state.css);
-            await this._ankiConnect.updateModelTemplates(this._state.currentModel, this._state.templates);
-            
-            this._elements.saveBtn.textContent = 'Saved!';
+            await Promise.all([
+                this._ankiConnect.updateModelStyling(this._state.currentModel, this._state.css),
+                this._ankiConnect.updateModelTemplates(this._state.currentModel, this._state.templates)
+            ]);
+
+            saveBtn.textContent = 'Saved!';
             setTimeout(() => {
-                this._elements.saveBtn.textContent = 'Save to Anki';
-                this._elements.saveBtn.disabled = false;
+                saveBtn.textContent = 'Save to Anki';
+                saveBtn.disabled = false;
             }, 2000);
         } catch (e) {
-            console.error("Save failed", e);
-            alert("Failed to save to Anki: " + e.message);
-            this._elements.saveBtn.textContent = 'Save to Anki';
-            this._elements.saveBtn.disabled = false;
+            console.error('Save failed', e);
+            alert('Failed to save to Anki: ' + e.message);
+            saveBtn.textContent = 'Save to Anki';
+            saveBtn.disabled = false;
         }
     }
 }

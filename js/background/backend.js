@@ -265,6 +265,11 @@ export class Backend {
             chrome.permissions.onRemoved.addListener(onPermissionsChanged);
         }
 
+        if (isObjectNotArray(chrome.contextMenus) && isObjectNotArray(chrome.contextMenus.onClicked)) {
+            const onContextMenuClicked = this._onWebExtensionEventWrapper(this._onContextMenuClicked.bind(this));
+            chrome.contextMenus.onClicked.addListener(onContextMenuClicked);
+        }
+
         chrome.runtime.onInstalled.addListener(this._onInstalled.bind(this));
     }
 
@@ -1524,41 +1529,53 @@ export class Backend {
         try {
             if (!chrome.contextMenus) { return; }
 
-            if (options.general.enableContextMenuScanSelected) {
-                chrome.contextMenus.create({
-                    id: 'yomitan_lookup',
-                    title: 'Lookup in Vocabitan',
-                    contexts: ['selection'],
-                }, () => this._checkLastError(chrome.runtime.lastError));
-                chrome.contextMenus.onClicked.addListener((info, tab) => {
-                    if (info.selectionText) {
-                        const tabUrl = tab?.url;
-                        const isNormalWebPage = (
-                            typeof tabUrl === 'string' &&
-                            (tabUrl.startsWith('http://') || tabUrl.startsWith('https://') || tabUrl.startsWith('file://'))
-                        );
-                        if (isNormalWebPage) {
-                            // On normal web pages, try native in-page scan first.
-                            // Also pass selectionText so the content script can use it as
-                            // a fallback if window.getSelection() can't reach the text
-                            // (e.g. inside another extension's injected shadow DOM).
-                            this._sendMessageAllTabsIgnoreResponse({
-                                action: 'frontendScanSelectedText',
-                                params: {selectionText: info.selectionText},
-                            });
-                        }
-                        // Always open the search popup with the selected text as a
-                        // universal fallback. This reliably works for text from other
-                        // extensions, restricted pages, and shadow DOM content.
-                        void this._openSearchPopupWithText(info.selectionText);
-                    }
-                });
-            } else {
-                chrome.contextMenus.remove('yomitan_lookup', () => this._checkLastError(chrome.runtime.lastError));
-            }
+            chrome.contextMenus.removeAll(() => {
+                this._checkLastError(chrome.runtime.lastError);
+                if (options.general.enableContextMenuScanSelected) {
+                    chrome.contextMenus.create({
+                        id: 'yomitan_lookup',
+                        title: 'Lookup in Vocabitan',
+                        contexts: ['selection'],
+                    }, () => this._checkLastError(chrome.runtime.lastError));
+                }
+            });
         } catch (e) {
             log.error(e);
         }
+    }
+
+    /**
+     * @param {chrome.contextMenus.OnClickData} info
+     * @param {chrome.tabs.Tab} [tab]
+     */
+    async _onContextMenuClicked(info, tab) {
+        if (info.menuItemId !== 'yomitan_lookup' || !info.selectionText) { return; }
+
+        const tabId = tab?.id;
+        const tabUrl = tab?.url;
+        const isNormalWebPage = (
+            typeof tabId === 'number' &&
+            typeof tabUrl === 'string' &&
+            (tabUrl.startsWith('http://') || tabUrl.startsWith('https://') || tabUrl.startsWith('file://'))
+        );
+
+        if (isNormalWebPage) {
+            try {
+                const sendOptions = typeof info.frameId === 'number' ? {frameId: info.frameId} : {frameId: 0};
+                const scannedInPage = await this._sendMessageTabPromise(
+                    tabId,
+                    {action: 'frontendScanSelectedText', params: {selectionText: info.selectionText}},
+                    sendOptions,
+                );
+                if (scannedInPage) {
+                    return;
+                }
+            } catch {
+                // Content script unavailable or selection inside closed shadow DOM — fall back to popup window
+            }
+        }
+
+        await this._openSearchPopupWithText(info.selectionText);
     }
 
     /**
@@ -1576,42 +1593,49 @@ export class Backend {
                     type: 'popup',
                     width: 600,
                     height: 600,
-                    state: 'normal'
+                    state: 'normal',
                 }, resolve);
             });
-            if (!windowInfo) return;
+            if (!windowInfo || typeof windowInfo.id !== 'number') { return; }
 
             const windowId = windowInfo.id;
+
+            const cleanupListeners = () => {
+                chrome.windows.onFocusChanged.removeListener(onFocusChanged);
+                chrome.windows.onRemoved.removeListener(onRemoved);
+            };
+            /** @param {number} focusedWindowId */
+            const onFocusChanged = (focusedWindowId) => {
+                if (focusedWindowId !== windowId && focusedWindowId !== chrome.windows.WINDOW_ID_NONE) {
+                    cleanupListeners();
+                    chrome.windows.remove(windowId, () => this._checkLastError(chrome.runtime.lastError));
+                }
+            };
+            /** @param {number} removedWindowId */
+            const onRemoved = (removedWindowId) => {
+                if (removedWindowId === windowId) {
+                    cleanupListeners();
+                }
+            };
+
+            // Attach lifecycle listeners immediately so focus loss during tab boot is never missed
+            chrome.windows.onFocusChanged.addListener(onFocusChanged);
+            chrome.windows.onRemoved.addListener(onRemoved);
+
             const tabs = windowInfo.tabs;
             if (tabs && tabs.length > 0 && typeof tabs[0].id === 'number') {
                 const tabId = tabs[0].id;
-                // Wait for the tab to initialize so we can hide the search UI
-                await this._waitUntilTabFrameIsReady(tabId, 0, 2000);
-                await this._sendMessageTabPromise(
-                    tabId,
-                    {action: 'searchDisplayControllerSetMode', params: {mode: 'context-menu-popup'}},
-                    {frameId: 0}
-                );
+                try {
+                    await this._waitUntilTabFrameIsReady(tabId, 0, 2000);
+                    await this._sendMessageTabPromise(
+                        tabId,
+                        {action: 'searchDisplayControllerSetMode', params: {mode: 'context-menu-popup'}},
+                        {frameId: 0},
+                    );
+                } catch {
+                    // Window closed early or already handled via ?context-menu-popup=true
+                }
             }
-
-            // Auto-close when the window loses focus
-            const onFocusChanged = (focusedWindowId) => {
-                // WINDOW_ID_NONE can be fired occasionally, ignore it unless we're sure it's lost
-                if (focusedWindowId !== windowId && focusedWindowId !== chrome.windows.WINDOW_ID_NONE) {
-                    chrome.windows.remove(windowId, () => {
-                        chrome.windows.onFocusChanged.removeListener(onFocusChanged);
-                    });
-                }
-            };
-            chrome.windows.onFocusChanged.addListener(onFocusChanged);
-            
-            // Cleanup listener if window is closed manually
-            chrome.windows.onRemoved.addListener(function onRemoved(removedWindowId) {
-                if (removedWindowId === windowId) {
-                    chrome.windows.onFocusChanged.removeListener(onFocusChanged);
-                    chrome.windows.onRemoved.removeListener(onRemoved);
-                }
-            });
         } catch (e) {
             log.error(e);
         }

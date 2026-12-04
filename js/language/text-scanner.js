@@ -534,8 +534,10 @@ export class TextScanner extends EventDispatcher {
                 this.setCurrentTextSource(textSource);
                 this._selectionRestoreInfo = selectionRestoreInfo;
 
-                /** @type {ThemeController} */
-                this._themeController = new ThemeController(document.documentElement);
+                if (!this._themeController) {
+                    /** @type {ThemeController} */
+                    this._themeController = new ThemeController(document.documentElement);
+                }
                 const pageTheme = this._themeController.computeSiteTheme();
 
                 this.trigger('searchSuccess', {
